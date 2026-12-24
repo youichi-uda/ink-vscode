@@ -351,6 +351,56 @@ test("a document that was never saved can be compiled", () =>
     assert.equal(result.sourcePath, undefined);
   }));
 
+test("a main file that is deleted and created again is checked again", () =>
+  withServer(
+    { "main.ink": "INCLUDE part.ink\n", "part.ink": "-> missing\n" },
+    { mainFile: "main.ink" },
+    async (server, project) => {
+      const main = project.file("main.ink");
+      const part = project.file("part.ink");
+      const changed = (type: number) =>
+        server.notify("workspace/didChangeWatchedFiles", {
+          changes: [{ uri: server.uri(main), type }],
+        });
+      await server.open(part, "-> missing\n");
+      assert.ok(has("missing")((await server.diagnostics(part, has("missing")))!));
+      await server.close(part);
+
+      fs.rmSync(main);
+      await changed(3);
+      assert.deepEqual(await server.diagnostics(part, none), []);
+
+      fs.writeFileSync(main, "INCLUDE part.ink\n");
+      await changed(1);
+      assert.ok(has("missing")((await server.diagnostics(part, has("missing"))) ?? []));
+    }
+  ));
+
+test("a chapter shared by the stories of two folders is not checked on its own", () => {
+  const main = "INCLUDE ../shared/chapter.ink\n-> chapter\n=== finish ===\n-> END\n";
+  const chapter = "=== chapter ===\n-> finish\n";
+  return withServer(
+    { "A/main.ink": main, "B/main.ink": main, "shared/chapter.ink": chapter },
+    { mainFile: "main.ink" },
+    async (server, project) => {
+      const shared = project.file("shared/chapter.ink");
+      await server.open(project.file("A/main.ink"), main);
+      await server.open(project.file("B/main.ink"), main);
+      await quiet();
+      await server.open(shared, chapter);
+      await server.change(shared, chapter + "\n");
+      await quiet();
+      assert.deepEqual(await server.diagnostics(shared), []);
+
+      // Real errors of the shared file still show up, once
+      await server.change(shared, "=== chapter ===\n-> missing\n");
+      const list = (await server.diagnostics(shared, has("missing")))!;
+      assert.equal(list.filter((d) => d.message.includes("missing")).length, 1);
+    },
+    ["A", "B", "shared"]
+  );
+});
+
 /** Long enough for a scheduled check to run. */
 function quiet() {
   return new Promise((resolve) => setTimeout(resolve, 700));

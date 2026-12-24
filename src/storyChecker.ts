@@ -50,6 +50,8 @@ interface Story {
   /** Every file it depends on, missing ones too. */
   files: Set<string>;
   diagnostics: Map<string, Diagnostic[]>;
+  /** Why the main file cannot be read. The story waits for it to come back. */
+  mainError?: string;
 }
 
 const DELAY_MS = 300;
@@ -122,7 +124,10 @@ export class StoryChecker {
 
     // Main stories first: they decide which documents are checked on their own.
     // One that is compiled already only needs it again when a file of it changed.
-    const isNew = (main: string) => !this.stories.get(fileKey(main))?.isMain;
+    const isNew = (main: string) => {
+      const story = this.stories.get(fileKey(main));
+      return !story?.isMain || story.mainError !== undefined;
+    };
     const singleRoots = affected.filter((s) => !s.isMain).map((s) => s.root);
     const mainPaths = checkAll
       ? [
@@ -153,22 +158,26 @@ export class StoryChecker {
         if (story.isMain && !mains.has(key)) update(key, undefined);
       }
     }
-    const mainErrors = new Map<string, string>();
     for (const [key, main] of mains) {
       try {
         update(key, this.checkMain(readMainFile(main, openTexts), openTexts, unreachable));
       } catch (e: any) {
-        mainErrors.set(key, e.message);
-        update(key, undefined);
+        update(key, {
+          isMain: true,
+          root: main,
+          files: new Set([key, ...(this.stories.get(key)?.files ?? [])]),
+          diagnostics: new Map(),
+          mainError: e.message,
+        });
       }
     }
 
     // Single documents: those checked before that are affected, and the latest change
-    const isCovered = (uri: string) => {
-      const main = mainOf(uri);
-      const story = main && this.stories.get(fileKey(main));
-      return !!story && story.isMain && story.files.has(this.keyOf(uri));
-    };
+    // Any main story counts: workspace folders can share a file
+    const isCovered = (uri: string) =>
+      [...this.stories.values()].some(
+        (s) => s.isMain && s.mainError === undefined && s.files.has(this.keyOf(uri))
+      );
     const singles = new Set(singleRoots);
     const latest = changed
       .reverse()
@@ -183,7 +192,7 @@ export class StoryChecker {
       const main = mainOf(uri);
       const source = { text, filePath: this.host.toFilePath(uri) };
       const story = this.checkSingle(uri, source, openTexts, unreachable);
-      const mainError = main && mainErrors.get(fileKey(main));
+      const mainError = main && this.stories.get(fileKey(main))?.mainError;
       if (mainError) {
         story.files.add(fileKey(main));
         story.diagnostics
