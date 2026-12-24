@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 — Unreleased
+
+### Fixed
+
+- **Rename Symbol changed other names too**: renaming the stitch in `-> forest.path` also changed `-> forest`, renaming a knot cut `-> forest.path` short, and a temp with the same name in another knot was mixed up. Rename now follows the rules of ink for knots, stitches, labels, temps and list items, and leaves the text of the story alone
+- Rename Symbol stays inside one story (files joined by INCLUDE), and refuses a name that is taken or not allowed
+- Export Localization asks before it replaces a CSV file, which can hold translations
+- Export Localization no longer writes `> END` lines for diverts
+
 ## 0.2.0 — 2026-12-24
 
 ### Added

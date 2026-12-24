@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import * as fs from "fs";
 import * as path from "path";
 import {
   LanguageClient,
@@ -186,7 +187,7 @@ async function exportLocalization(document: vscode.TextDocument) {
 
     // Extract narrative text
     let narrative = trimmed;
-    narrative = narrative.replace(/^[*+-]+\s*/, "");
+    narrative = narrative.replace(/^(?:(?:[*+]|-(?!>))\s*)+/, "");
     narrative = narrative.replace(/\{[^}]*\}/g, "");
     narrative = narrative.replace(/->[^\n]*/g, "");
     narrative = narrative.replace(/<-[^\n]*/g, "");
@@ -209,6 +210,16 @@ async function exportLocalization(document: vscode.TextDocument) {
   const csv = rows.map((row) => row.join(",")).join("\n");
   const inkPath = document.uri.fsPath;
   const csvPath = inkPath.replace(/\.ink$/, "_localization.csv");
+  if (fs.existsSync(csvPath)) {
+    // It can hold translations by now
+    const replace = "Replace";
+    const answer = await vscode.window.showWarningMessage(
+      `${path.basename(csvPath)} already exists. Replace it? Anything added to it, such as translations, is lost.`,
+      { modal: true },
+      replace
+    );
+    if (answer !== replace) return;
+  }
   await vscode.workspace.fs.writeFile(
     vscode.Uri.file(csvPath),
     Buffer.from(csv, "utf8")

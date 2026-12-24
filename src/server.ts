@@ -1,3 +1,4 @@
+import { renameSymbol, RenameError } from "./inkRename";
 import {
   createConnection,
   TextDocuments,
@@ -13,6 +14,8 @@ import {
   ReferenceParams,
   RenameParams,
   WorkspaceEdit,
+  ErrorCodes,
+  ResponseError,
   TextEdit,
   Hover,
   DocumentSymbolParams,
@@ -302,46 +305,28 @@ connection.onReferences(
 
 connection.onRenameRequest(
   (params: RenameParams): WorkspaceEdit | null => {
-    const word = inkService.getWordAtPosition(
-      params.textDocument.uri,
-      params.position.line,
-      params.position.character
+    const { uri } = params.textDocument;
+    const texts = new Map(
+      inkService.getAllDocumentUris().map((u) => [u, inkService.getDocumentText(u)])
     );
-    if (!word) return null;
-
-    const changes: { [uri: string]: TextEdit[] } = {};
-
-    // Rename at definition
-    const def = inkService.findDefinition(word);
-    if (def && def.uri) {
-      if (!changes[def.uri]) changes[def.uri] = [];
-      changes[def.uri].push(
-        TextEdit.replace(
-          Range.create(
-            Position.create(def.line, def.character),
-            Position.create(def.endLine, def.endCharacter)
-          ),
-          params.newName
-        )
-      );
+    try {
+      const changes: { [uri: string]: TextEdit[] } = {};
+      const { line, character } = params.position;
+      for (const place of renameSymbol(texts, uri, line, character, params.newName)) {
+        (changes[place.uri] ??= []).push(
+          TextEdit.replace(
+            Range.create(place.line, place.character, place.line, place.character + place.length),
+            params.newName
+          )
+        );
+      }
+      return { changes };
+    } catch (error) {
+      if (error instanceof RenameError) {
+        throw new ResponseError(ErrorCodes.InvalidRequest, error.message);
+      }
+      throw error;
     }
-
-    // Rename at all references
-    const refs = inkService.findAllReferences(word);
-    for (const ref of refs) {
-      if (!changes[ref.uri]) changes[ref.uri] = [];
-      changes[ref.uri].push(
-        TextEdit.replace(
-          Range.create(
-            Position.create(ref.line, ref.character),
-            Position.create(ref.line, ref.endCharacter)
-          ),
-          params.newName
-        )
-      );
-    }
-
-    return { changes };
   }
 );
 
