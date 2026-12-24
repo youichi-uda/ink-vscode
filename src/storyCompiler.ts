@@ -53,11 +53,27 @@ export function resolveMainFile(
 ): string | undefined {
   const mainFile = setting?.trim();
   if (!mainFile) return undefined;
-  const folder =
-    workspaceFolders.find((f) => isInside(f, documentPath)) ??
-    workspaceFolders[0] ??
-    path.dirname(documentPath);
-  return path.resolve(folder, mainFile);
+  return path.resolve(folderOf(documentPath, workspaceFolders), mainFile);
+}
+
+/** Where "Compile to JSON" writes: next to the source, or in `ink.outputDirectory`. */
+export function outputPath(
+  sourcePath: string,
+  outputDirectory: string,
+  workspaceFolders: string[]
+): string {
+  const jsonName = path.basename(sourcePath, ".ink") + ".json";
+  return outputDirectory
+    ? path.join(folderOf(sourcePath, workspaceFolders), outputDirectory, jsonName)
+    : path.join(path.dirname(sourcePath), jsonName);
+}
+
+/** The workspace folder of a file (the innermost one), or else the first one. */
+function folderOf(filePath: string, workspaceFolders: string[]): string {
+  const [innermost] = workspaceFolders
+    .filter((folder) => isInside(folder, filePath))
+    .sort((a, b) => b.length - a.length);
+  return innermost ?? workspaceFolders[0] ?? path.dirname(filePath);
 }
 
 function isInside(folder: string, filePath: string): boolean {

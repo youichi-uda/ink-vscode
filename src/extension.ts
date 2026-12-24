@@ -10,6 +10,7 @@ import { PreviewPanel } from "./previewPanel";
 import { VisualizerPanel } from "./visualizerPanel";
 import { StatisticsPanel } from "./statisticsPanel";
 import { registerSidebar } from "./sidebarProvider";
+import { outputPath } from "./storyCompiler";
 
 let client: LanguageClient;
 
@@ -77,16 +78,12 @@ export async function activate(context: vscode.ExtensionContext) {
       if (result.success) {
         const config = vscode.workspace.getConfiguration("ink");
         const outputDir = config.get<string>("outputDirectory", "");
-        // The main file when ink.mainFile is set, otherwise the active file
-        const inkPath: string = result.sourcePath;
-        const jsonName = path.basename(inkPath, ".ink") + ".json";
-        const outPath = outputDir
-          ? path.join(
-              vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || "",
-              outputDir,
-              jsonName
-            )
-          : path.join(path.dirname(inkPath), jsonName);
+        const outPath = outputPath(
+          // The main file when ink.mainFile is set, otherwise the active file
+          result.sourcePath,
+          outputDir,
+          (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath)
+        );
 
         const outUri = vscode.Uri.file(outPath);
         await vscode.workspace.fs.writeFile(

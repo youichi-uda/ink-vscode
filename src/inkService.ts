@@ -40,15 +40,6 @@ export interface InkReference {
   kind: "divert" | "variable_use" | "function_call" | "list_use";
 }
 
-export interface InkDiagnostic {
-  line: number;
-  character: number;
-  endCharacter: number;
-  message: string;
-  severity: "error" | "warning" | "info";
-  source: string;
-}
-
 export interface GraphNode {
   id: string;
   label: string;
@@ -920,20 +911,6 @@ export class InkService {
       deadKnots: graph.nodes.filter((n) => n.isDeadCode).map((n) => n.id),
       unusedVariables,
     };
-  }
-
-  /** Warnings for knots of this document that nothing seems to lead to. */
-  getUnreachableKnots(uri: string): InkDiagnostic[] {
-    return this.buildGraph()
-      .nodes.filter((node) => node.isDeadCode && node.uri === uri)
-      .map((node) => ({
-        line: node.line ?? 0,
-        character: 0,
-        endCharacter: 100,
-        message: `Knot '${node.id}' appears to be unreachable`,
-        severity: "warning",
-        source: "ink-pro",
-      }));
   }
 
   /** File names (without folder) that some document INCLUDEs. */

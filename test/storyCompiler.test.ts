@@ -5,6 +5,7 @@ import { createProject } from "./support/project";
 import {
   compileStory,
   describeErrors,
+  outputPath,
   readMainFile,
   resolveMainFile,
 } from "../src/storyCompiler";
@@ -82,6 +83,25 @@ test("ink.mainFile is resolved against the workspace folder of the document", ()
   assert.equal(
     resolveMainFile("main.ink", document, []),
     path.join(b, "chapters", "main.ink")
+  );
+});
+
+test("compiled JSON stays in the workspace folder of its story", () => {
+  const a = path.resolve("/work/a");
+  const b = path.resolve("/work/b");
+  const folders = [a, b, path.join(b, "inner")];
+  const out = (file: string, directory: string) => outputPath(file, directory, folders);
+  assert.equal(out(path.join(a, "main.ink"), "build"), path.join(a, "build", "main.json"));
+  assert.equal(out(path.join(b, "main.ink"), "build"), path.join(b, "build", "main.json"));
+  assert.equal(
+    out(path.join(b, "inner", "main.ink"), "build"),
+    path.join(b, "inner", "build", "main.json")
+  );
+  assert.equal(out(path.join(b, "main.ink"), ""), path.join(b, "main.json"));
+  // Not in any workspace folder: the first one, as before
+  assert.equal(
+    out(path.resolve("/else/main.ink"), "build"),
+    path.join(a, "build", "main.json")
   );
 });
 
