@@ -382,7 +382,11 @@ export class StatisticsPanel {
         }
       }
     });
-    document.addEventListener('scroll', inkSaveUi, true);
+    let inkSaveTimer;
+    document.addEventListener('scroll', () => {
+      clearTimeout(inkSaveTimer);
+      inkSaveTimer = setTimeout(inkSaveUi, 200);
+    }, true);
     document.addEventListener('click', inkSaveUi);
     vscode.postMessage({type:'inkReady'});
 
