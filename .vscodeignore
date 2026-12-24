@@ -10,3 +10,4 @@ node_modules/
 plan_ink_vscode.md
 examples/
 **/*.map
+test/

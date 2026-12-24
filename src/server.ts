@@ -28,7 +28,21 @@ import {
   FoldingRangeParams,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
+import { fileURLToPath, pathToFileURL } from "url";
 import { InkService, SymbolKind, InkSymbol } from "./inkService";
+import {
+  CompiledStory,
+  OpenText,
+  StoryMessage,
+  StorySource,
+  compileStory,
+  describeErrors,
+  describePlace,
+  fileKey,
+  readMainFile,
+  resolveMainFile,
+} from "./storyCompiler";
+import * as path from "path";
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
@@ -77,37 +91,172 @@ connection.onInitialized(() => {
 documents.onDidChangeContent((change) => {
   const doc = change.document;
   inkService.updateDocument(doc.uri, doc.getText());
-  validateDocument(doc);
+  scheduleValidation(doc.uri);
 });
 
 documents.onDidClose((event) => {
   inkService.removeDocument(event.document.uri);
-  connection.sendDiagnostics({ uri: event.document.uri, diagnostics: [] });
+  if (!storyUris.has(event.document.uri)) {
+    connection.sendDiagnostics({ uri: event.document.uri, diagnostics: [] });
+  } else if (!validationTimer) {
+    // Unsaved edits may have been thrown away
+    scheduleValidation(event.document.uri);
+  }
 });
 
-let validationTimer: ReturnType<typeof setTimeout> | undefined;
+connection.onDidChangeConfiguration(() => {
+  if (lastValidatedUri) scheduleValidation(lastValidatedUri);
+});
 
-function validateDocument(doc: TextDocument): void {
+// --- Compilation ---
+
+function toFilePath(uri: string): string | undefined {
+  try {
+    return uri.startsWith("file:") ? fileURLToPath(uri) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function openDocumentTexts(): OpenText {
+  const texts = new Map<string, string>();
+  for (const doc of documents.all()) {
+    const filePath = toFilePath(doc.uri);
+    if (filePath) texts.set(fileKey(filePath), doc.getText());
+  }
+  return (filePath) => texts.get(fileKey(filePath));
+}
+
+async function findMainFile(uri: string): Promise<string | undefined> {
+  const documentPath = toFilePath(uri);
+  if (!documentPath || !hasConfigurationCapability) return undefined;
+  const settings = await connection.workspace.getConfiguration({
+    scopeUri: uri,
+    section: "ink",
+  });
+  const folders = hasWorkspaceFolderCapability
+    ? await connection.workspace.getWorkspaceFolders()
+    : null;
+  return resolveMainFile(
+    settings?.mainFile,
+    documentPath,
+    (folders ?? []).flatMap((folder) => toFilePath(folder.uri) ?? [])
+  );
+}
+
+// --- Diagnostics ---
+
+let validationTimer: ReturnType<typeof setTimeout> | undefined;
+let lastValidatedUri: string | undefined;
+
+/** Files of the ink.mainFile story, whose diagnostics are published together. */
+let storyUris = new Set<string>();
+let storyMainFile: string | undefined;
+
+function scheduleValidation(uri: string): void {
   if (validationTimer) clearTimeout(validationTimer);
+  lastValidatedUri = uri;
   validationTimer = setTimeout(() => {
-    const text = doc.getText();
-    const inkDiags = inkService.getDiagnosticsFromCompiler(doc.uri, text);
-    const diagnostics: Diagnostic[] = inkDiags.map((d) => ({
-      range: Range.create(
-        Position.create(Math.max(0, d.line), d.character),
-        Position.create(Math.max(0, d.line), d.endCharacter)
-      ),
-      message: d.message,
-      severity:
-        d.severity === "error"
-          ? DiagnosticSeverity.Error
-          : d.severity === "warning"
-            ? DiagnosticSeverity.Warning
-            : DiagnosticSeverity.Information,
-      source: d.source,
-    }));
-    connection.sendDiagnostics({ uri: doc.uri, diagnostics });
+    validationTimer = undefined;
+    validate(uri).catch((e) => connection.console.error(String(e?.stack || e)));
   }, 300);
+}
+
+async function validate(uri: string): Promise<void> {
+  const mainFile = await findMainFile(uri);
+  const openText = openDocumentTexts();
+  if (mainFile !== storyMainFile) {
+    publishStory(new Map());
+    storyMainFile = mainFile;
+  }
+
+  let mainFileError: string | undefined;
+  if (mainFile) {
+    try {
+      const result = compileStory(readMainFile(mainFile, openText), openText);
+      const byUri = groupByUri(result);
+      if (byUri.has(uri)) {
+        publishStory(byUri);
+        return;
+      }
+    } catch (e: any) {
+      mainFileError = e.message;
+    }
+  }
+
+  // No main file, or this file is not part of the main story: check it by itself
+  const doc = documents.get(uri);
+  if (!doc) return;
+  const source: StorySource = { text: doc.getText(), filePath: toFilePath(uri) };
+  const result = compileStory(source, openText);
+  const messages = result.messages.map((m) => moveToIncludeLine(m, source, result));
+  if (mainFileError) {
+    messages.unshift({ line: 0, message: mainFileError, severity: "error" });
+  }
+  publish(uri, messages);
+}
+
+/** Every file of the story, with the messages that belong to it. */
+function groupByUri(result: CompiledStory): Map<string, StoryMessage[]> {
+  const uris = new Map<string, string>();
+  for (const doc of documents.all()) {
+    const filePath = toFilePath(doc.uri);
+    if (filePath) uris.set(fileKey(filePath), doc.uri);
+  }
+  const toUri = (filePath: string) =>
+    uris.get(fileKey(filePath)) ?? pathToFileURL(filePath).href;
+
+  const byUri = new Map<string, StoryMessage[]>();
+  for (const file of result.files) byUri.set(toUri(file), []);
+  for (const message of result.messages) {
+    byUri.get(toUri(message.filePath!))?.push(message);
+  }
+  return byUri;
+}
+
+function publishStory(byUri: Map<string, StoryMessage[]>): void {
+  for (const uri of storyUris) {
+    if (!byUri.has(uri)) connection.sendDiagnostics({ uri, diagnostics: [] });
+  }
+  storyUris = new Set(byUri.keys());
+  for (const [uri, messages] of byUri) publish(uri, messages);
+}
+
+/** An error inside an INCLUDEd file is shown on the INCLUDE line of the checked document. */
+function moveToIncludeLine(
+  message: StoryMessage,
+  source: StorySource,
+  result: CompiledStory
+): StoryMessage {
+  const { filePath } = message;
+  if (!filePath || !source.filePath || fileKey(filePath) === fileKey(source.filePath)) {
+    return message;
+  }
+  const place = describePlace(message, path.dirname(source.filePath));
+  return {
+    ...message,
+    line: result.includeLine(filePath),
+    message: `${place}: ${message.message}`,
+  };
+}
+
+function publish(uri: string, messages: StoryMessage[]): void {
+  const diagnostics: Diagnostic[] = messages.map((m) => ({
+    range: Range.create(m.line, 0, m.line, 1000),
+    message: m.message,
+    severity:
+      m.severity === "error" ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+    source: "inkjs",
+  }));
+  for (const d of inkService.getUnreachableKnots(uri)) {
+    diagnostics.push({
+      range: Range.create(d.line, d.character, d.line, d.endCharacter),
+      message: d.message,
+      severity: DiagnosticSeverity.Warning,
+      source: d.source,
+    });
+  }
+  connection.sendDiagnostics({ uri, diagnostics });
 }
 
 // --- Completion ---
@@ -436,15 +585,27 @@ connection.onRequest("ink/getStatistics", (params: { readingSpeed?: number }) =>
   return inkService.computeStatistics(params?.readingSpeed || 200);
 });
 
-connection.onRequest("ink/getCompiled", (params: { uri: string }) => {
+connection.onRequest("ink/getCompiled", async (params: { uri: string }) => {
   const text = inkService.getDocumentText(params.uri);
   if (!text) return { success: false, error: "Document not found" };
   try {
-    const { Compiler } = require("inkjs/compiler/Compiler");
-    const compiler = new Compiler(text);
-    const story = compiler.Compile();
-    const json = story.ToJson();
-    return { success: true, json };
+    const mainFile = await findMainFile(params.uri);
+    const openText = openDocumentTexts();
+    const source: StorySource = mainFile
+      ? readMainFile(mainFile, openText)
+      : { text, filePath: toFilePath(params.uri) };
+    const result = compileStory(source, openText);
+    if (!result.story) {
+      return {
+        success: false,
+        error: describeErrors(result, source, mainFile !== undefined),
+      };
+    }
+    return {
+      success: true,
+      json: result.story.ToJson(),
+      sourcePath: source.filePath,
+    };
   } catch (e: any) {
     return { success: false, error: e?.message || String(e) };
   }

@@ -205,7 +205,7 @@
         "ink.mainFile": {
           "type": "string",
           "default": "",
-          "description": "Path to the main .ink file (for multi-file projects with INCLUDE). Leave empty to use the currently active file."
+          "description": "Path to the main .ink file (for multi-file projects with INCLUDE), absolute or relative to the workspace folder. Preview, compile and diagnostics start from this file. Leave empty to use the currently active file."
         },
         "ink.countAllVisits": {
           "type": "boolean",
@@ -240,6 +240,7 @@
     "build": "node esbuild.js --production",
     "watch": "node esbuild.js --watch",
     "lint": "tsc --noEmit",
+    "test": "node test/run.js",
     "package": "vsce package"
   },
   "dependencies": {

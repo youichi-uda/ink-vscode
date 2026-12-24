@@ -912,66 +912,19 @@ export class InkService {
     };
   }
 
-  getDiagnosticsFromCompiler(uri: string, text: string): InkDiagnostic[] {
-    try {
-      // Dynamic import to handle cases where inkjs compiler is available
-      const { Compiler } = require("inkjs/compiler/Compiler");
-      const compiler = new Compiler(text);
-      compiler.Compile();
-
-      const diagnostics: InkDiagnostic[] = [];
-
-      if (compiler.errors) {
-        for (const error of compiler.errors) {
-          const parsed = parseInkMessage(error);
-          diagnostics.push({ ...parsed, severity: "error", source: "inkjs" });
-        }
-      }
-
-      if (compiler.warnings) {
-        for (const warning of compiler.warnings) {
-          const parsed = parseInkMessage(warning);
-          diagnostics.push({ ...parsed, severity: "warning", source: "inkjs" });
-        }
-      }
-
-      // Dead code warnings
-      const graph = this.buildGraph();
-      for (const node of graph.nodes) {
-        if (node.isDeadCode && node.line !== undefined) {
-          diagnostics.push({
-            line: node.line,
-            character: 0,
-            endCharacter: 100,
-            message: `Knot '${node.id}' appears to be unreachable`,
-            severity: "warning",
-            source: "ink-pro",
-          });
-        }
-      }
-
-      return diagnostics;
-    } catch (e: any) {
-      // If compilation throws, extract error info
-      const message = e?.message || String(e);
-      const parsed = parseInkMessage(message);
-      return [{ ...parsed, severity: "error", source: "inkjs" }];
-    }
+  /** Warnings for knots of this document that nothing seems to lead to. */
+  getUnreachableKnots(uri: string): InkDiagnostic[] {
+    return this.buildGraph()
+      .nodes.filter((node) => node.isDeadCode && node.uri === uri)
+      .map((node) => ({
+        line: node.line ?? 0,
+        character: 0,
+        endCharacter: 100,
+        message: `Knot '${node.id}' appears to be unreachable`,
+        severity: "warning",
+        source: "ink-pro",
+      }));
   }
-}
-
-function parseInkMessage(msg: string): { line: number; character: number; endCharacter: number; message: string } {
-  // ink error format: "ERROR: 'filename' line 5: message" or "line 5: message"
-  const lineMatch = /line (\d+):\s*(.*)/.exec(msg);
-  if (lineMatch) {
-    return {
-      line: parseInt(lineMatch[1], 10) - 1,
-      character: 0,
-      endCharacter: 1000,
-      message: lineMatch[2] || msg,
-    };
-  }
-  return { line: 0, character: 0, endCharacter: 1000, message: msg };
 }
 
 function isKeyword(name: string): boolean {

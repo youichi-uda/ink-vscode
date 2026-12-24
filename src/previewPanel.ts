@@ -1,5 +1,16 @@
 import * as vscode from "vscode";
 import { LanguageClient } from "vscode-languageclient/node";
+import {
+  CompiledStory,
+  OpenText,
+  StorySource,
+  compileStory,
+  describeErrors,
+  fileKey,
+  readInk,
+  readMainFile,
+  resolveMainFile,
+} from "./storyCompiler";
 
 export class PreviewPanel {
   public static currentPanel: PreviewPanel | undefined;
@@ -50,7 +61,7 @@ export class PreviewPanel {
     if (!PreviewPanel.currentPanel) return;
     const config = vscode.workspace.getConfiguration("ink");
     if (config.get<boolean>("previewAutoUpdate", true)) {
-      PreviewPanel.currentPanel.loadStory(document);
+      PreviewPanel.currentPanel.reloadStory(document);
     }
   }
 
@@ -69,20 +80,60 @@ export class PreviewPanel {
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
   }
 
-  private async loadStory(document: vscode.TextDocument) {
-    this.documentUri = document.uri.toString();
-    const text = document.getText();
+  /** Compiles ink.mainFile when it is set, otherwise the document itself. */
+  private compile(uri: vscode.Uri, text?: string) {
+    const filePath = uri.scheme === "file" ? uri.fsPath : undefined;
+    const setting = vscode.workspace.getConfiguration("ink", uri).get<string>("mainFile");
+    const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
+    const mainFile =
+      filePath &&
+      resolveMainFile(setting, filePath, workspaceFolders.map((f) => f.uri.fsPath));
 
-    try {
-      const { Compiler } = require("inkjs/compiler/Compiler");
-      const compiler = new Compiler(text);
-      this.story = compiler.Compile();
+    const openText = openDocumentTexts();
+    const source: StorySource = mainFile
+      ? readMainFile(mainFile, openText)
+      : { text: text ?? readInk(uri.fsPath, openText), filePath };
+    return { source, result: compileStory(source, openText), usesMainFile: !!mainFile };
+  }
 
-      // Bind external functions as stubs
-      if (this.story.listDefinitions) {
-        // Story compiled successfully
+  /** After a save: refresh the previewed story if it uses the file, otherwise show the file. */
+  private reloadStory(saved: vscode.TextDocument) {
+    if (this.documentUri && this.documentUri !== saved.uri.toString()) {
+      try {
+        const compiled = this.compile(vscode.Uri.parse(this.documentUri));
+        const savedKey = fileKey(saved.uri.fsPath);
+        if (compiled.result.files.some((f) => fileKey(f) === savedKey)) {
+          this.showStory(compiled);
+          return;
+        }
+      } catch {
+        // Fall through: loading the saved file reports what is wrong
       }
+    }
+    this.loadStory(saved);
+  }
 
+  private loadStory(document: vscode.TextDocument) {
+    this.documentUri = document.uri.toString();
+    try {
+      this.showStory(this.compile(document.uri, document.getText()));
+    } catch (e: any) {
+      this.panel.webview.postMessage({
+        type: "error",
+        message: e?.message || String(e),
+      });
+    }
+  }
+
+  private showStory(compiled: {
+    source: StorySource;
+    result: CompiledStory;
+    usesMainFile: boolean;
+  }) {
+    const { source, result, usesMainFile } = compiled;
+    try {
+      if (!result.story) throw new Error(describeErrors(result, source, usesMainFile));
+      this.story = result.story;
       this.restartStory();
     } catch (e: any) {
       this.panel.webview.postMessage({
@@ -529,4 +580,12 @@ export class PreviewPanel {
 </body>
 </html>`;
   }
+}
+
+function openDocumentTexts(): OpenText {
+  const texts = new Map<string, string>();
+  for (const doc of vscode.workspace.textDocuments) {
+    if (doc.uri.scheme === "file") texts.set(fileKey(doc.uri.fsPath), doc.getText());
+  }
+  return (filePath) => texts.get(fileKey(filePath));
 }

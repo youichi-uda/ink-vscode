@@ -76,7 +76,8 @@ export async function activate(context: vscode.ExtensionContext) {
       if (result.success) {
         const config = vscode.workspace.getConfiguration("ink");
         const outputDir = config.get<string>("outputDirectory", "");
-        const inkPath = editor.document.uri.fsPath;
+        // The main file when ink.mainFile is set, otherwise the active file
+        const inkPath: string = result.sourcePath;
         const jsonName = path.basename(inkPath, ".ink") + ".json";
         const outPath = outputDir
           ? path.join(
