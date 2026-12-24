@@ -26,6 +26,8 @@ export class PreviewPanel {
     const snapshot = this.rewindHistory[this.rewindHistory.length - 1];
     try {
       this.story.state.LoadJson(snapshot.state);
+      // Loading a state keeps the errors of the old one, and the story would not continue
+      this.story.ResetErrors();
       this.rewindHistory.pop();
       this.previewOutput = this.previewOutput.slice(0, snapshot.outputLength);
       this.previewView = { ...snapshot.view, output: this.previewOutput };
