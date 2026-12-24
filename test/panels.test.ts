@@ -7,7 +7,7 @@ import { StatisticsPanel } from "../src/statisticsPanel";
 import { VisualizerPanel } from "../src/visualizerPanel";
 
 const context = { extensionUri: {}, subscriptions: [] } as any;
-const client = { sendRequest: async () => ({ nodes: [], edges: [] }) } as any;
+const client = { sendRequest: async (_method: string): Promise<any> => ({}) };
 
 const story = `VAR gold = 1
 LIST mood = (calm), angry
@@ -27,15 +27,16 @@ Dice {RANDOM(1, 1000)} {RANDOM(1, 1000)}.
 
 beforeEach(() => {
   resetState();
-  PreviewPanel.registerSerializer(context, client);
-  VisualizerPanel.registerSerializer(context, client);
-  StatisticsPanel.registerSerializer(context, client);
+  client.sendRequest = async () => ({ nodes: [], edges: [] });
+  PreviewPanel.registerSerializer(context, client as any);
+  VisualizerPanel.registerSerializer(context, client as any);
+  StatisticsPanel.registerSerializer(context, client as any);
 });
 afterEach(() => state.panels.forEach((panel) => panel.close?.()));
 
-function preview(text: string) {
-  const uri = new Uri("untitled", "Untitled-1", "untitled:Untitled-1");
-  PreviewPanel.createOrShow({} as any, openDocument(uri, text) as any, client);
+function preview(text: string, name = "Untitled-1") {
+  const uri = new Uri("untitled", name, "untitled:" + name);
+  PreviewPanel.createOrShow({} as any, openDocument(uri, text) as any, client as any);
   return state.panels.at(-1);
 }
 
@@ -170,3 +171,87 @@ test("the saved state does not grow with every choice", () => {
   assert.equal(last(panel).canRewind, false);
   assert.equal(last(panel).truncateOutput, 2);
 });
+
+test("a choice works after rewinding out of a runtime error", () => {
+  const panel = preview(
+    "Test\n* [Bad]\n  {RANDOM(8,2)}\n  -> END\n* [Good]\n  OK\n  -> END\n"
+  );
+  panel.receive({ type: "choice", index: 0 });
+  assert.equal(last(panel).type, "error");
+  panel.receive({ type: "rewind" });
+  panel.receive({ type: "choice", index: 1 });
+  assert.equal(last(panel).type, "story", last(panel).message);
+  assert.ok(texts(last(panel)).includes("OK"));
+});
+
+/** The story text and the error that the page shows. */
+function shown(panel: any) {
+  let lines: string[] = [];
+  let error: string | undefined;
+  for (const m of panel.messages) {
+    if (m.type === "clear" || m.replaceOutput) [lines, error] = [[], undefined];
+    if (m.type === "story") lines = lines.concat(texts(m).filter(Boolean));
+    if (m.type === "error") error = m.message;
+  }
+  return { lines, error };
+}
+
+test("a story that failed to load does not come back as the previous one", async () => {
+  const panel = preview("Story A\n-> END\n", "A");
+  preview("-> missing\n", "B");
+  assert.deepEqual(shown(panel).lines, []);
+  assert.match(shown(panel).error!, /missing|Compilation failed/);
+  const error = shown(panel).error;
+  panel.receive({ type: "restart" });
+  assert.deepEqual(shown(panel), { lines: [], error });
+
+  const saved = savedState(panel);
+  panel.close();
+  const restored = await restore("inkPreview", saved);
+  assert.deepEqual(shown(restored), { lines: [], error });
+
+  // Fixing B shows it in the restored panel
+  const fixed = openDocument(new Uri("untitled", "B", "untitled:B"), "Story B\n-> END\n");
+  PreviewPanel.onDocumentSaved(fixed as any, client as any);
+  assert.deepEqual(shown(restored), { lines: ["Story B"], error: undefined });
+});
+
+test("an error on saving keeps the story, also after a restart", async () => {
+  const panel = preview("Story A\n* Go\n-> END\n", "A");
+  const broken = openDocument(new Uri("untitled", "A", "untitled:A"), "-> missing\n");
+  PreviewPanel.onDocumentSaved(broken as any, client as any);
+  const before = shown(panel);
+  assert.deepEqual(before.lines, ["Story A"]);
+  assert.ok(before.error);
+
+  const saved = savedState(panel);
+  panel.close();
+  const restored = await restore("inkPreview", saved);
+  assert.deepEqual(shown(restored), before);
+  restored.receive!({ type: "choice", index: 0 });
+  assert.equal(last(restored).type, "story");
+});
+
+for (const viewType of ["inkVisualizer", "inkStatistics"]) {
+  test(`a restored ${viewType} panel shows the current project`, async () => {
+    client.sendRequest = async () => ({ version: "old" });
+    const saved = savedState(await restore(viewType, undefined));
+
+    client.sendRequest = async () => ({ version: "new" });
+    const restored = await restore(viewType, saved);
+    // The saved content first, so that the page is not empty while waiting
+    assert.deepEqual(
+      restored.messages.map((m: any) => m.data.version),
+      ["old", "new"]
+    );
+    assert.equal(last(restored).inkRestoreUi, true);
+    assert.equal(savedState(restored).inkSnapshot.message.data.version, "new");
+
+    // Without an answer the saved content stays
+    client.sendRequest = async () => {
+      throw new Error("server is gone");
+    };
+    const offline = await restore(viewType, saved);
+    assert.deepEqual(offline.messages.map((m: any) => m.data?.version), ["old"]);
+  });
+}
