@@ -24,6 +24,8 @@ export class PreviewPanel {
   private rewindHistory: { state: string; view: any; outputLength: number }[] = [];
   private previewOutput: { text: string; tags: string[]; kind?: string }[] = [];
   private previewView: any = null;
+  /** The error on the page, if any. Set by attachPanelPersistence. */
+  private inkError: string | null = null;
 
   private clearHistory() {
     this.rewindHistory = [];
@@ -37,6 +39,8 @@ export class PreviewPanel {
     const snapshot = this.rewindHistory[this.rewindHistory.length - 1];
     try {
       this.story.state.LoadJson(snapshot.state);
+      // Loading a state keeps the errors of the old one, and the story would not continue
+      this.story.ResetErrors();
       this.rewindHistory.pop();
       this.previewOutput = this.previewOutput.slice(0, snapshot.outputLength);
       this.previewView = { ...snapshot.view, output: this.previewOutput };
@@ -156,7 +160,13 @@ export class PreviewPanel {
   }
 
   private loadStory(document: vscode.TextDocument) {
-    this.documentUri = document.uri.toString();
+    const uri = document.uri.toString();
+    if (uri !== this.documentUri) {
+      // The story on the page always belongs to documentUri, even if loading fails
+      this.documentUri = uri;
+      this.story = null;
+      this.clearHistory();
+    }
     try {
       this.showStory(this.compile(document.uri, document.getText()));
     } catch (e: any) {
@@ -186,7 +196,12 @@ export class PreviewPanel {
   }
 
   private restartStory() {
-    if (!this.story) return;
+    if (!this.story) {
+      if (this.inkError) {
+        this.panel.webview.postMessage({ type: "error", message: this.inkError });
+      }
+      return;
+    }
 
     try {
       this.story.ResetState();

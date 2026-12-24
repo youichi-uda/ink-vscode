@@ -79,11 +79,12 @@ export class VisualizerPanel {
 
   }
 
-  private async refresh() {
+  private async refresh(keepOnError = false) {
     try {
       const graph: any = await this.client.sendRequest("ink/getGraph");
       this.panel.webview.postMessage({ type: "graph", data: graph });
     } catch (e: any) {
+      if (keepOnError) return;
       this.panel.webview.postMessage({
         type: "error",
         message: e?.message || String(e),

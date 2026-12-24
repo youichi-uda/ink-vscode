@@ -6,26 +6,44 @@ export function attachPanelPersistence(owner: any) {
     const webview = owner.panel.webview, send = webview.postMessage.bind(webview), handle = owner.handleMessage.bind(owner);
     owner.inkSaved = null;
     owner.inkCapture = function () {
-        if (owner.constructor.viewType === 'inkPreview' && owner.story && owner.previewView) {
+        if (owner.constructor.viewType !== 'inkPreview')
+            return owner.inkSaved;
+        if (owner.story && owner.previewView) {
             if (owner.inkCompiledStory !== owner.story) {
                 owner.inkCompiled = owner.story.ToJson();
                 owner.inkCompiledStory = owner.story;
             }
-            owner.inkSaved = { version: 1, documentUri: owner.documentUri, compiled: owner.inkCompiled, state: owner.story.state.ToJson(), view: owner.previewView, history: owner.rewindHistory.slice(-SAVED_REWIND_STEPS) };
+            owner.inkSaved = { version: 1, documentUri: owner.documentUri, compiled: owner.inkCompiled, state: owner.story.state.ToJson(), view: owner.previewView, history: owner.rewindHistory.slice(-SAVED_REWIND_STEPS), error: owner.inkError };
+        }
+        else {
+            owner.inkSaved = owner.inkError ? { version: 1, documentUri: owner.documentUri, error: owner.inkError } : null;
         }
         return owner.inkSaved;
     };
     webview.postMessage = function (message: any) {
-        if (message.type === 'graph' || message.type === 'statistics')
-            owner.inkSaved = { version: 1, message, readingSpeed: owner.readingSpeed };
+        if (message.type === 'error')
+            owner.inkError = message.message;
+        else if (message.type === 'story' || message.type === 'clear')
+            owner.inkError = null;
+        if (message.type === 'graph' || message.type === 'statistics') {
+            owner.inkSaved = { version: 1, message };
+            // Drawing the page again resets zoom and scroll position
+            message = { ...message, inkRestoreUi: true };
+        }
         return send({ ...message, inkSnapshot: owner.inkCapture() });
     };
     owner.handleMessage = function (message: any) {
         if (message.type === 'inkReady') {
             const saved = owner.inkCapture();
             if (saved) {
-                const data = saved.view ? { ...saved.view, replaceOutput: true, canRewind: owner.rewindHistory.length > 0 } : saved.message;
-                return send({ ...data, inkSnapshot: saved, inkRestoreUi: true });
+                const data = saved.view ? { ...saved.view, replaceOutput: true, canRewind: owner.rewindHistory.length > 0 } : saved.message || { type: 'clear' };
+                send({ ...data, inkSnapshot: saved, inkRestoreUi: true });
+                if (saved.error)
+                    send({ type: 'error', message: saved.error, canRewind: owner.rewindHistory.length > 0 });
+                // The project may have changed since the content was saved
+                if (saved.message)
+                    owner.refresh(true);
+                return;
             }
             if (owner.inkRestoreError)
                 return send({ type: 'error', message: owner.inkRestoreError });
@@ -43,11 +61,12 @@ export function restorePanelState(owner: any, state: any) {
     try {
         if (saved.version !== 1)
             throw new Error('Unsupported saved panel version');
-        if (owner.constructor.viewType === 'inkPreview') {
+        owner.documentUri = saved.documentUri;
+        owner.inkError = saved.error || null;
+        if (owner.constructor.viewType === 'inkPreview' && (saved.compiled || !saved.error)) {
             const Story = (new (require("inkjs/compiler/Compiler").Compiler)('-> END').Compile()).constructor;
             owner.story = new Story(saved.compiled);
             owner.story.state.LoadJson(saved.state);
-            owner.documentUri = saved.documentUri;
             owner.previewView = saved.view;
             owner.previewOutput = saved.view.output;
             owner.rewindHistory = saved.history || [];
