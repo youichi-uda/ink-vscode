@@ -141,3 +141,19 @@ test("a syntax error shows its real message and line", () =>
     assert.doesNotMatch(list![0].message, /Compilation failed/);
     assert.equal(list![0].range.start.line, 1);
   }));
+
+test("knots reached through INCLUDE are not called unreachable", () =>
+  withServer(files, { mainFile: "main.ink" }, async (server, project) => {
+    // The included files come first, as they do in an alphabetical file list.
+    await server.open(project.file("parts/end.ink"), files["parts/end.ink"]);
+    await server.open(project.file(intro), files[intro]);
+    await server.open(project.file("main.ink"), files["main.ink"]);
+    for (const name of Object.keys(files)) {
+      assert.deepEqual(await server.diagnostics(project.file(name)), [], name);
+    }
+    const graph = await server.request("ink/getGraph");
+    assert.deepEqual(graph.nodes.map((n: any) => [n.id, n.isDeadCode]), [
+      ["finale", false],
+      ["intro", false],
+    ]);
+  }));

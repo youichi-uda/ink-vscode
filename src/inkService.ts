@@ -815,11 +815,21 @@ export class InkService {
 
     // Detect dead code (unreachable knots)
     const reachable = new Set<string>();
-    // Start from the first knot or a knot named "start"
-    const startKnots = nodes.filter(
-      (n) => n.id === "start" || n.id === nodes[0]?.id
-    );
-    const queue = startKnots.map((n) => n.id);
+    // Start from a knot named "start", the first knot of every file that is not
+    // INCLUDEd by another one, and whatever the text outside of knots diverts to
+    const included = this.includedFileNames();
+    const queue = ["start"];
+    if (nodes[0]) queue.push(nodes[0].id);
+    for (const uri of this.documentTexts.keys()) {
+      const fileName = decodeURIComponent(uri).split("/").pop()!;
+      const firstKnot = nodes.find((n) => n.uri === uri);
+      if (firstKnot && !included.has(fileName)) queue.push(firstKnot.id);
+    }
+    for (const ref of allRefs) {
+      if (ref.kind === "divert" && !this.findContainingKnot(ref.uri, ref.line)) {
+        queue.push(ref.symbolName.split(".")[0]);
+      }
+    }
     while (queue.length > 0) {
       const current = queue.pop()!;
       if (reachable.has(current)) continue;
@@ -924,6 +934,12 @@ export class InkService {
         severity: "warning",
         source: "ink-pro",
       }));
+  }
+
+  /** File names (without folder) that some document INCLUDEs. */
+  private includedFileNames(): Set<string> {
+    const names = Array.from(this.includeGraph.values()).flat();
+    return new Set(names.map((name) => name.split(/[\\/]/).pop()!));
   }
 }
 
