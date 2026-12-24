@@ -99,11 +99,13 @@ test("the story means the same after renaming any symbol, from any place", () =>
   ];
   for (const [needle, inside, name] of starts) {
     const [line, character] = at(STORY, needle, inside);
-    const places = renameSymbol(new Map([["file:///s.ink", STORY]]), "file:///s.ink", line, character, "Zq9");
+    // As long as the old name: the compiler writes paths in the shorter of two ways
+    const to = "Z".padEnd(name.length, "q");
+    const places = renameSymbol(new Map([["file:///s.ink", STORY]]), "file:///s.ink", line, character, to);
     const lines = STORY.split("\n");
     for (const p of places) assert.equal(lines[p.line].slice(p.character, p.character + p.length), name);
-    const json = compile(apply(STORY, places, "Zq9"));
-    assert.equal(json.replaceAll("Zq9", name), original, `${needle} -> Zq9`);
+    const json = compile(apply(STORY, places, to));
+    assert.ok(json.replace(new RegExp(`\\b${to}\\b`, "g"), name) === original, `${needle}: ${name} -> ${to}`);
     assert.ok(places.length > 1 || ["deep", "place"].includes(name), needle);
   }
 });

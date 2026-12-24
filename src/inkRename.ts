@@ -100,13 +100,19 @@ export function renameSymbol(
 
   // After the change no path may mean something else, for example a variable
   // that is now hidden by a temp of the same name.
+  // What stands in a renamed knot, stitch or list moves along with it.
+  const moved = <T extends { knot: string; stitch: string }>(x: T): T =>
+    (target!.kind === "knot" || target!.kind === "global") && x.knot === target!.name ? { ...x, knot: newName }
+    : target!.kind === "stitch" && x.knot === target!.knot && x.stitch === target!.name ? { ...x, stitch: newName }
+    : x;
+  const renamedAll = declarations.map((d) => (same(d, target!) ? { ...d, name: newName } : moved(d)));
   for (const path of paths) {
     const before = resolve(path, declarations);
     const renamed = {
-      ...path,
+      ...moved(path),
       parts: path.parts.map((p, i) => (before[i] && same(before[i]!, target!) ? { ...p, name: newName } : p)),
     };
-    const after = resolve(renamed, declarations.map((d) => (same(d, target!) ? { ...d, name: newName } : d)));
+    const after = resolve(renamed, renamedAll);
     if (before.some((d, i) => d?.offset !== after[i]?.offset || d?.uri !== after[i]?.uri)) {
       const { line: l } = position(documents.get(path.uri)!, path.parts[0].offset);
       throw new RenameError(`"${newName}" would mean something else on line ${l + 1} of ${decodeURIComponent(path.uri.split("/").pop()!)}.`);
