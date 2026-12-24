@@ -1,9 +1,9 @@
 {
   "name": "ink-vscode",
-  "displayName": "Ink Language",
+  "displayName": "Ink Code",
   "description": "The definitive Ink scripting language extension — IntelliSense, branch visualizer, statistics, and interactive story preview",
   "version": "0.2.0",
-  "publisher": "ink-lang",
+  "publisher": "abyo-software",
   "license": "MIT",
   "icon": "media/ink-icon.png",
   "repository": {
