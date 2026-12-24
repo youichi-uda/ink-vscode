@@ -27,6 +27,7 @@ export const state = {
   folders: [] as string[],
   documents: [] as any[],
   panels: [] as any[],
+  serializers: {} as Record<string, any>,
 };
 
 export function resetState() {
@@ -34,6 +35,7 @@ export function resetState() {
   state.folders = [];
   state.documents = [];
   state.panels = [];
+  state.serializers = {};
 }
 
 export function openDocument(uri: Uri | string, text: string) {
@@ -80,6 +82,10 @@ export const workspace = {
 };
 
 export const window = {
+  registerWebviewPanelSerializer(viewType: string, serializer: any) {
+    state.serializers[viewType] = serializer;
+    return disposable;
+  },
   createWebviewPanel(viewType: string) {
     const panel = {
       viewType,
