@@ -510,20 +510,23 @@ connection.onRequest("ink/getStatistics", (params: { readingSpeed?: number }) =>
 });
 
 connection.onRequest("ink/getCompiled", async (params: { uri: string }) => {
+  // A document that was never saved has no path
   const filePath = toFilePath(params.uri);
-  if (!filePath) return { success: false, error: "Save this file first." };
+  const text = documents.get(params.uri)?.getText();
+  if (text === undefined && !filePath) return { success: false, error: "Document not found" };
   try {
     const settings = await readSettings();
-    const mainFile = resolveMainFile(settings.mainFile, filePath, settings.folders);
+    const mainFile =
+      filePath && resolveMainFile(settings.mainFile, filePath, settings.folders);
     const openText = openDocumentTexts();
     const source: StorySource = mainFile
       ? readMainFile(mainFile, openText)
-      : { text: readInk(filePath, openText), filePath };
+      : { text: text ?? readInk(filePath!, openText), filePath };
     const result = compileStory(source, openText);
     if (!result.story) {
       return {
         success: false,
-        error: describeErrors(result, source, mainFile !== undefined),
+        error: describeErrors(result, source, !!mainFile),
       };
     }
     return {

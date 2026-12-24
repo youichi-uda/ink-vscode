@@ -76,7 +76,7 @@ export async function activate(context: vscode.ExtensionContext) {
         const outputDir = config.get<string>("outputDirectory", "");
         const outPath = outputPath(
           // The main file when ink.mainFile is set, otherwise the active file
-          result.sourcePath,
+          result.sourcePath ?? editor.document.uri.fsPath,
           outputDir,
           (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath)
         );
