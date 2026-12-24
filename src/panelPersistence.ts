@@ -8,7 +8,8 @@ export function attachPanelPersistence(owner: any) {
     owner.inkCapture = function () {
         if (owner.constructor.viewType !== 'inkPreview')
             return owner.inkSaved;
-        if (owner.story && owner.previewView) {
+        // A story that failed before its first line has no view, but can be started again
+        if (owner.story && (owner.previewView || owner.inkError)) {
             if (owner.inkCompiledStory !== owner.story) {
                 owner.inkCompiled = owner.story.ToJson();
                 owner.inkCompiledStory = owner.story;
@@ -68,7 +69,7 @@ export function restorePanelState(owner: any, state: any) {
             owner.story = new Story(saved.compiled);
             owner.story.state.LoadJson(saved.state);
             owner.previewView = saved.view;
-            owner.previewOutput = saved.view.output;
+            owner.previewOutput = saved.view === null && saved.error ? [] : saved.view.output;
             owner.rewindHistory = saved.history || [];
             owner.inkCompiled = saved.compiled;
             owner.inkCompiledStory = owner.story;
