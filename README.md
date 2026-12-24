@@ -88,7 +88,7 @@ Type these prefixes and press `Tab`:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `ink.mainFile` | `""` | Path to main `.ink` file for multi-file projects |
+| `ink.mainFile` | `""` | Path to main `.ink` file for multi-file projects, absolute or relative to the workspace folder. `INCLUDE` paths are resolved from the folder of this file, as in inklecate |
 | `ink.compileOnSave` | `false` | Automatically compile to JSON on save |
 | `ink.outputDirectory` | `""` | Directory for compiled JSON output |
 | `ink.previewAutoUpdate` | `true` | Auto-update preview when source is saved |
