@@ -28,22 +28,19 @@ import {
   FoldingRangeParams,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
-import { fileURLToPath, pathToFileURL } from "url";
+import { fileURLToPath } from "url";
 import { InkService, SymbolKind, InkSymbol } from "./inkService";
+import { InkSettings, StoryChecker } from "./storyChecker";
 import {
-  CompiledStory,
   OpenText,
-  StoryMessage,
   StorySource,
   compileStory,
   describeErrors,
-  describePlace,
   fileKey,
   readInk,
   readMainFile,
   resolveMainFile,
 } from "./storyCompiler";
-import * as path from "path";
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
@@ -92,22 +89,19 @@ connection.onInitialized(() => {
 documents.onDidChangeContent((change) => {
   const doc = change.document;
   inkService.updateDocument(doc.uri, doc.getText());
-  scheduleValidation(doc.uri);
+  checker.documentChanged(doc.uri);
 });
 
 documents.onDidClose((event) => {
   readClosedDocument(event.document.uri);
-  if (!storyUris.has(event.document.uri)) {
-    connection.sendDiagnostics({ uri: event.document.uri, diagnostics: [] });
-  } else if (!validationTimer) {
-    // Unsaved edits may have been thrown away
-    scheduleValidation(event.document.uri);
-  }
+  checker.documentClosed(event.document.uri);
 });
 
 connection.onDidChangeWatchedFiles(({ changes }) => {
   for (const { uri } of changes) {
-    if (!documents.get(uri) && !uri.includes("/node_modules/")) readClosedDocument(uri);
+    if (documents.get(uri) || uri.includes("/node_modules/")) continue;
+    readClosedDocument(uri);
+    checker.fileChanged(uri);
   }
 });
 
@@ -125,7 +119,7 @@ function readClosedDocument(uri: string): void {
 }
 
 connection.onDidChangeConfiguration(() => {
-  if (lastValidatedUri) scheduleValidation(lastValidatedUri);
+  checker.settingsChanged();
 });
 
 // --- Compilation ---
@@ -147,137 +141,47 @@ function openDocumentTexts(): OpenText {
   return (filePath) => texts.get(fileKey(filePath));
 }
 
-async function findMainFile(uri: string): Promise<string | undefined> {
-  const documentPath = toFilePath(uri);
-  if (!documentPath || !hasConfigurationCapability) return undefined;
-  const settings = await connection.workspace.getConfiguration({
-    scopeUri: uri,
-    section: "ink",
-  });
+async function readSettings(): Promise<InkSettings> {
+  const settings = hasConfigurationCapability
+    ? await connection.workspace.getConfiguration("ink")
+    : undefined;
   const folders = hasWorkspaceFolderCapability
     ? await connection.workspace.getWorkspaceFolders()
-    : null;
-  return resolveMainFile(
-    settings?.mainFile,
-    documentPath,
-    (folders ?? []).flatMap((folder) => toFilePath(folder.uri) ?? [])
-  );
+    : undefined;
+  return {
+    mainFile: settings?.mainFile,
+    folders: (folders ?? []).flatMap((folder) => toFilePath(folder.uri) ?? []),
+  };
 }
 
 // --- Diagnostics ---
 
-let validationTimer: ReturnType<typeof setTimeout> | undefined;
-let lastValidatedUri: string | undefined;
-
-/** Files of the ink.mainFile story, whose diagnostics are published together. */
-let storyUris = new Set<string>();
-let storyMainFile: string | undefined;
-
-function scheduleValidation(uri: string): void {
-  if (validationTimer) clearTimeout(validationTimer);
-  lastValidatedUri = uri;
-  validationTimer = setTimeout(() => {
-    validationTimer = undefined;
-    validate(uri).catch((e) => connection.console.error(String(e?.stack || e)));
-  }, 300);
-}
-
-async function validate(uri: string): Promise<void> {
-  const mainFile = await findMainFile(uri);
-  const openText = openDocumentTexts();
-  if (mainFile !== storyMainFile) {
-    publishStory(new Map());
-    storyMainFile = mainFile;
-  }
-
-  let mainFileError: string | undefined;
-  if (mainFile) {
-    try {
-      const result = compileStory(readMainFile(mainFile, openText), openText);
-      const byUri = groupByUri(result);
-      if (byUri.has(uri)) {
-        publishStory(byUri);
-        return;
-      }
-    } catch (e: any) {
-      mainFileError = e.message;
+const checker = new StoryChecker({
+  readSettings,
+  toFilePath,
+  openText: (uri) => documents.get(uri)?.getText(),
+  openTexts: openDocumentTexts,
+  knownUris: () => inkService.getAllDocumentUris(),
+  unreachableKnots: () => {
+    const byUri = new Map<string, Diagnostic[]>();
+    for (const node of inkService.buildGraph().nodes) {
+      if (!node.isDeadCode || node.uri === undefined || node.line === undefined) continue;
+      const list = byUri.get(node.uri) ?? [];
+      list.push({
+        range: Range.create(node.line, 0, node.line, 100),
+        message: `Knot '${node.id}' appears to be unreachable`,
+        severity: DiagnosticSeverity.Warning,
+        source: "ink-pro",
+      });
+      byUri.set(node.uri, list);
     }
-  }
-
-  // No main file, or this file is not part of the main story: check it by itself
-  const doc = documents.get(uri);
-  if (!doc) return;
-  const source: StorySource = { text: doc.getText(), filePath: toFilePath(uri) };
-  const result = compileStory(source, openText);
-  const messages = result.messages.map((m) => moveToIncludeLine(m, source, result));
-  if (mainFileError) {
-    messages.unshift({ line: 0, message: mainFileError, severity: "error" });
-  }
-  publish(uri, messages);
-}
-
-/** Every file of the story, with the messages that belong to it. */
-function groupByUri(result: CompiledStory): Map<string, StoryMessage[]> {
-  const uris = new Map<string, string>();
-  for (const doc of documents.all()) {
-    const filePath = toFilePath(doc.uri);
-    if (filePath) uris.set(fileKey(filePath), doc.uri);
-  }
-  const toUri = (filePath: string) =>
-    uris.get(fileKey(filePath)) ?? pathToFileURL(filePath).href;
-
-  const byUri = new Map<string, StoryMessage[]>();
-  for (const file of result.files) byUri.set(toUri(file), []);
-  for (const message of result.messages) {
-    byUri.get(toUri(message.filePath!))?.push(message);
-  }
-  return byUri;
-}
-
-function publishStory(byUri: Map<string, StoryMessage[]>): void {
-  for (const uri of storyUris) {
-    if (!byUri.has(uri)) connection.sendDiagnostics({ uri, diagnostics: [] });
-  }
-  storyUris = new Set(byUri.keys());
-  for (const [uri, messages] of byUri) publish(uri, messages);
-}
-
-/** An error inside an INCLUDEd file is shown on the INCLUDE line of the checked document. */
-function moveToIncludeLine(
-  message: StoryMessage,
-  source: StorySource,
-  result: CompiledStory
-): StoryMessage {
-  const { filePath } = message;
-  if (!filePath || !source.filePath || fileKey(filePath) === fileKey(source.filePath)) {
-    return message;
-  }
-  const place = describePlace(message, path.dirname(source.filePath));
-  return {
-    ...message,
-    line: result.includeLine(filePath),
-    message: `${place}: ${message.message}`,
-  };
-}
-
-function publish(uri: string, messages: StoryMessage[]): void {
-  const diagnostics: Diagnostic[] = messages.map((m) => ({
-    range: Range.create(m.line, 0, m.line, 1000),
-    message: m.message,
-    severity:
-      m.severity === "error" ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
-    source: "inkjs",
-  }));
-  for (const d of inkService.getUnreachableKnots(uri)) {
-    diagnostics.push({
-      range: Range.create(d.line, d.character, d.line, d.endCharacter),
-      message: d.message,
-      severity: DiagnosticSeverity.Warning,
-      source: d.source,
-    });
-  }
-  connection.sendDiagnostics({ uri, diagnostics });
-}
+    return byUri;
+  },
+  send: (uri, diagnostics) => {
+    connection.sendDiagnostics({ uri, diagnostics });
+  },
+  log: (message) => connection.console.error(message),
+});
 
 // --- Completion ---
 
@@ -606,14 +510,15 @@ connection.onRequest("ink/getStatistics", (params: { readingSpeed?: number }) =>
 });
 
 connection.onRequest("ink/getCompiled", async (params: { uri: string }) => {
-  const text = inkService.getDocumentText(params.uri);
-  if (!text) return { success: false, error: "Document not found" };
+  const filePath = toFilePath(params.uri);
+  if (!filePath) return { success: false, error: "Save this file first." };
   try {
-    const mainFile = await findMainFile(params.uri);
+    const settings = await readSettings();
+    const mainFile = resolveMainFile(settings.mainFile, filePath, settings.folders);
     const openText = openDocumentTexts();
     const source: StorySource = mainFile
       ? readMainFile(mainFile, openText)
-      : { text, filePath: toFilePath(params.uri) };
+      : { text: readInk(filePath, openText), filePath };
     const result = compileStory(source, openText);
     if (!result.story) {
       return {

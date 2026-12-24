@@ -1,5 +1,6 @@
 // Talks to the bundled language server the way VS Code does, over JSON-RPC.
 import { spawn } from "child_process";
+import * as path from "path";
 import { pathToFileURL } from "url";
 import {
   createProtocolConnection,
@@ -7,7 +8,11 @@ import {
   StreamMessageWriter,
 } from "vscode-languageserver/node";
 
-export async function startServer(root: string, settings: Record<string, unknown>) {
+export async function startServer(
+  root: string,
+  settings: Record<string, unknown>,
+  folderNames: string[] = ["."]
+) {
   const child = spawn(process.execPath, [process.env.INK_SERVER!, "--stdio"], {
     // Not the project folder: the server must not depend on where it was started.
     cwd: __dirname,
@@ -18,7 +23,7 @@ export async function startServer(root: string, settings: Record<string, unknown
     new StreamMessageWriter(child.stdin)
   );
   const uri = (file: string) => pathToFileURL(file).href;
-  const folders = [{ uri: uri(root), name: "project" }];
+  const folders = folderNames.map((name) => ({ uri: uri(path.join(root, name)), name }));
   const published = new Map<string, any[]>();
 
   connection.onRequest("workspace/configuration", (params: any) =>

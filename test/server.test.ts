@@ -18,10 +18,11 @@ async function withServer(
   body: (
     server: Awaited<ReturnType<typeof startServer>>,
     project: ReturnType<typeof createProject>
-  ) => Promise<void>
+  ) => Promise<void>,
+  folders?: string[]
 ) {
   const project = createProject(projectFiles);
-  const server = await startServer(project.root, settings);
+  const server = await startServer(project.root, settings, folders);
   try {
     await body(server, project);
   } finally {
@@ -181,3 +182,164 @@ test("closed files stay in the graph until they are deleted", () =>
     await change(3);
     assert.deepEqual(await knots(), ["intro"]);
   }));
+
+const has = (text: string) => (list: any[]) => list.some((d) => d.message.includes(text));
+const none = (list: any[]) => list.length === 0;
+
+test("fixing an included file clears the error on the INCLUDE line", () =>
+  withServer(
+    { "main.ink": "INCLUDE part.ink\n", "part.ink": "-> missing\n" },
+    {},
+    async (server, project) => {
+      const main = project.file("main.ink");
+      const part = project.file("part.ink");
+      await server.open(part, "-> missing\n");
+      await server.open(main, "INCLUDE part.ink\n");
+      assert.ok(has("missing")((await server.diagnostics(main, has("missing")))!));
+      await server.change(part, "-> END\n");
+      assert.deepEqual(await server.diagnostics(main, none), []);
+    }
+  ));
+
+test("files created, changed or deleted outside of VS Code are checked again", () =>
+  withServer(
+    { "main.ink": "INCLUDE part.ink\n-> part\n" },
+    { mainFile: "main.ink" },
+    async (server, project) => {
+      const main = project.file("main.ink");
+      const part = project.file("part.ink");
+      const changed = (type: number) =>
+        server.notify("workspace/didChangeWatchedFiles", {
+          changes: [{ uri: server.uri(part), type }],
+        });
+      await server.open(main, "INCLUDE part.ink\n-> part\n");
+      assert.ok(has("not found")((await server.diagnostics(main, has("not found")))!));
+
+      fs.writeFileSync(part, "=== part ===\n-> END\n");
+      await changed(1);
+      assert.deepEqual(await server.diagnostics(main, none), []);
+
+      fs.writeFileSync(part, "=== part ===\n-> missing\n");
+      await changed(2);
+      assert.ok(has("missing")((await server.diagnostics(part, has("missing")))!));
+
+      fs.rmSync(part);
+      await changed(3);
+      assert.ok(has("not found")((await server.diagnostics(main, has("not found")))!));
+      assert.deepEqual(await server.diagnostics(part, none), []);
+    }
+  ));
+
+test("stories of two workspace folders keep their own errors", () =>
+  withServer(
+    { "A/main.ink": "-> missingA\n", "B/main.ink": "Hi\n-> END\n" },
+    { mainFile: "main.ink" },
+    async (server, project) => {
+      const a = project.file("A/main.ink");
+      const b = project.file("B/main.ink");
+      // Both edits fall into the same 300 ms
+      await server.open(a, "-> missingA\n");
+      await server.open(b, "Hi\n-> END\n");
+      assert.ok(has("missingA")((await server.diagnostics(a, has("missingA"))) ?? []));
+      await server.change(b, "Hello\n-> END\n");
+      await quiet();
+      assert.ok(has("missingA")((await server.diagnostics(a))!));
+      await server.change(a, "-> END\n");
+      assert.deepEqual(await server.diagnostics(a, none), []);
+    },
+    ["A", "B"]
+  ));
+
+test("setting ink.mainFile checks that story, removing it clears its errors", () =>
+  withServer(
+    { "main.ink": "INCLUDE part.ink\n", "part.ink": "-> missing\n", "notes.ink": "Hi\n" },
+    {},
+    async (server, project) => {
+      const part = project.file("part.ink");
+      await server.open(project.file("notes.ink"), "Hi\n-> END\n");
+      await server.diagnostics(project.file("notes.ink"));
+      const configure = (mainFile: string) => {
+        server.settings.mainFile = mainFile;
+        return server.notify("workspace/didChangeConfiguration", { settings: null });
+      };
+      await configure("main.ink");
+      assert.ok(has("missing")((await server.diagnostics(part, has("missing"))) ?? []));
+      await configure("");
+      assert.deepEqual(await server.diagnostics(part, none), []);
+    }
+  ));
+
+test("a main file that appears later replaces the ink.mainFile error", () =>
+  withServer({ "a.ink": "Hi\n" }, { mainFile: "main.ink" }, async (server, project) => {
+    const a = project.file("a.ink");
+    const main = project.file("main.ink");
+    await server.open(a, "Hi\n-> END\n");
+    assert.ok(has("ink.mainFile")((await server.diagnostics(a, has("ink.mainFile")))!));
+    fs.writeFileSync(main, "INCLUDE a.ink\n");
+    await server.notify("workspace/didChangeWatchedFiles", {
+      changes: [{ uri: server.uri(main), type: 1 }],
+    });
+    assert.deepEqual(await server.diagnostics(a, none), []);
+  }));
+
+test("closing a file clears errors that were only its own", () =>
+  withServer({ "a.ink": "Hi\n" }, {}, async (server, project) => {
+    const a = project.file("a.ink");
+    await server.open(a, "-> missing\n");
+    assert.ok(has("missing")((await server.diagnostics(a, has("missing")))!));
+    await server.close(a);
+    assert.deepEqual(await server.diagnostics(a, none), []);
+  }));
+
+test("a story with 200 chapters does not block other requests", () => {
+  const project: Record<string, string> = {};
+  const names = Array.from({ length: 200 }, (_, i) => `c${i}.ink`);
+  names.forEach((name, i) => {
+    project[name] = Array.from(
+      { length: 10 },
+      (_, k) => `=== k${i}_${k} ===\nText\n-> k${k < 9 ? i : (i + 1) % 200}_${(k + 1) % 10}\n`
+    ).join("");
+  });
+  const main = names.map((name) => `INCLUDE ${name}\n`).join("") + "-> k0_0\n";
+  return withServer(
+    { ...project, "main.ink": main },
+    { mainFile: "main.ink" },
+    async (server, p) => {
+      for (const name of names) await server.open(p.file(name), project[name]);
+      await server.open(p.file("main.ink"), main);
+      await server.request("ink/getSymbols", { uri: server.uri(p.file("c0.ink")) });
+      const start = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await server.request("ink/getSymbols", { uri: server.uri(p.file("c0.ink")) });
+      const waited = Date.now() - start;
+      assert.ok(waited < 3000, `answered after ${waited} ms`);
+      assert.deepEqual(await server.diagnostics(p.file("c199.ink")), []);
+    }
+  );
+});
+
+test("an empty chapter does not stop the main story from compiling", () =>
+  withServer(
+    { "main.ink": "INCLUDE part.ink\nHi\n-> END\n", "part.ink": "" },
+    { mainFile: "main.ink" },
+    async (server, project) => {
+      const part = project.file("part.ink");
+      await server.open(part, "");
+      const compile = (file: string) =>
+        server.request("ink/getCompiled", { uri: server.uri(file) });
+      const result = await compile(part);
+      assert.equal(result.error, undefined);
+      assert.match(result.json, /Hi/);
+
+      server.settings.mainFile = "";
+      assert.equal((await compile(part)).success, true);
+      const missing = await compile(project.file("gone.ink"));
+      assert.equal(missing.success, false);
+      assert.match(missing.error, /not found/);
+    }
+  ));
+
+/** Long enough for a scheduled check to run. */
+function quiet() {
+  return new Promise((resolve) => setTimeout(resolve, 700));
+}
