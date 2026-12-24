@@ -139,7 +139,7 @@ export class VisualizerPanel {
   }
 
   private dispose() {
-    VisualizerPanel.currentPanel = undefined;
+    if (VisualizerPanel.currentPanel === this) VisualizerPanel.currentPanel = undefined;
     this.panel.dispose();
     while (this.disposables.length) {
       const d = this.disposables.pop();
@@ -582,7 +582,11 @@ export class VisualizerPanel {
         }
       }
     });
-    document.addEventListener('scroll', inkSaveUi, true);
+    let inkSaveTimer;
+    document.addEventListener('scroll', () => {
+      clearTimeout(inkSaveTimer);
+      inkSaveTimer = setTimeout(inkSaveUi, 200);
+    }, true);
     document.addEventListener('click', inkSaveUi);
     vscode.postMessage({type:'inkReady'});
 

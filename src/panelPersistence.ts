@@ -1,4 +1,7 @@
 // The webview stores a serializable model, including Ink runtime and rewind snapshots.
+// It is sent and stored again after every choice, so only the latest steps are kept.
+const SAVED_REWIND_STEPS = 50;
+
 export function attachPanelPersistence(owner: any) {
     const webview = owner.panel.webview, send = webview.postMessage.bind(webview), handle = owner.handleMessage.bind(owner);
     owner.inkSaved = null;
@@ -8,7 +11,7 @@ export function attachPanelPersistence(owner: any) {
                 owner.inkCompiled = owner.story.ToJson();
                 owner.inkCompiledStory = owner.story;
             }
-            owner.inkSaved = { version: 1, documentUri: owner.documentUri, compiled: owner.inkCompiled, state: owner.story.state.ToJson(), view: owner.previewView, history: owner.rewindHistory };
+            owner.inkSaved = { version: 1, documentUri: owner.documentUri, compiled: owner.inkCompiled, state: owner.story.state.ToJson(), view: owner.previewView, history: owner.rewindHistory.slice(-SAVED_REWIND_STEPS) };
         }
         return owner.inkSaved;
     };

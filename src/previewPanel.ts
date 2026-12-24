@@ -21,7 +21,7 @@ export class PreviewPanel {
   private disposables: vscode.Disposable[] = [];
   private documentUri: string = "";
   private story: any = null;
-  private rewindHistory: { state: string; view: any }[] = [];
+  private rewindHistory: { state: string; view: any; outputLength: number }[] = [];
   private previewOutput: { text: string; tags: string[]; kind?: string }[] = [];
   private previewView: any = null;
 
@@ -38,8 +38,8 @@ export class PreviewPanel {
     try {
       this.story.state.LoadJson(snapshot.state);
       this.rewindHistory.pop();
-      this.previewView = snapshot.view;
-      this.previewOutput = snapshot.view.output;
+      this.previewOutput = this.previewOutput.slice(0, snapshot.outputLength);
+      this.previewView = { ...snapshot.view, output: this.previewOutput };
       this.panel.webview.postMessage({
         ...this.previewView, replaceOutput: false, output: [],
         truncateOutput: this.previewOutput.length, canRewind: this.rewindHistory.length > 0,
@@ -263,6 +263,7 @@ export class PreviewPanel {
       this.panel.webview.postMessage({
         type: "error",
         message: e?.message || String(e),
+        canRewind: this.rewindHistory.length > 0,
       });
     }
   }
@@ -273,7 +274,11 @@ export class PreviewPanel {
         if (this.story) {
           try {
             if (!Number.isInteger(message.index) || message.index < 0 || message.index >= this.story.currentChoices.length) return;
-            this.rewindHistory.push({ state: this.story.state.ToJson(), view: this.previewView });
+            this.rewindHistory.push({
+              state: this.story.state.ToJson(),
+              view: { ...this.previewView, output: [] },
+              outputLength: this.previewOutput.length,
+            });
             const choice = this.story.currentChoices[message.index];
             const point = this.story.ContentAtPath(new choice.targetPath.constructor(choice.sourcePath)).obj;
             // Only Ink's actual output is displayed; [choice-only] text stays suppressed.
@@ -340,7 +345,7 @@ export class PreviewPanel {
   }
 
   private dispose() {
-    PreviewPanel.currentPanel = undefined;
+    if (PreviewPanel.currentPanel === this) PreviewPanel.currentPanel = undefined;
     this.panel.dispose();
     while (this.disposables.length) {
       const d = this.disposables.pop();
@@ -529,6 +534,7 @@ export class PreviewPanel {
           break;
         case 'error':
           renderError(msg.message);
+          if (msg.canRewind) document.getElementById('rewind-button').disabled = false;
           break;
         case 'clear':
           document.getElementById('rewind-button').disabled = true;
@@ -680,7 +686,11 @@ export class PreviewPanel {
         }
       }
     });
-    document.addEventListener('scroll', inkSaveUi, true);
+    let inkSaveTimer;
+    document.addEventListener('scroll', () => {
+      clearTimeout(inkSaveTimer);
+      inkSaveTimer = setTimeout(inkSaveUi, 200);
+    }, true);
     document.addEventListener('click', inkSaveUi);
     vscode.postMessage({type:'inkReady'});
 

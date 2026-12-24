@@ -40,8 +40,6 @@ export async function activate(context: vscode.ExtensionContext) {
   );
   await client.start();
 
-  // Load all .ink files in workspace for multi-file support
-  await loadWorkspaceInkFiles();
   PreviewPanel.registerSerializer(context, client);
   VisualizerPanel.registerSerializer(context, client);
   StatisticsPanel.registerSerializer(context, client);
@@ -132,6 +130,10 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // --- Sidebar ---
   registerSidebar(context, client);
+
+  // Load all .ink files in workspace for multi-file support. VS Code restores
+  // panels once activation is done, so a restored graph sees every file.
+  await loadWorkspaceInkFiles();
 }
 
 export function deactivate(): Thenable<void> | undefined {
@@ -142,9 +144,13 @@ export function deactivate(): Thenable<void> | undefined {
 async function loadWorkspaceInkFiles() {
   const files = await vscode.workspace.findFiles("**/*.ink", "**/node_modules/**");
   for (const file of files) {
-    const doc = await vscode.workspace.openTextDocument(file);
-    // The LSP will pick this up via textDocument/didOpen
-    // We just need to ensure the document is known
+    try {
+      // The LSP will pick this up via textDocument/didOpen
+      // We just need to ensure the document is known
+      await vscode.workspace.openTextDocument(file);
+    } catch {
+      // Deleted meanwhile, or not a text file: the other files still count
+    }
   }
 }
 

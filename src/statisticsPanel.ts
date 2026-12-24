@@ -106,7 +106,7 @@ export class StatisticsPanel {
   }
 
   private dispose() {
-    StatisticsPanel.currentPanel = undefined;
+    if (StatisticsPanel.currentPanel === this) StatisticsPanel.currentPanel = undefined;
     this.panel.dispose();
     while (this.disposables.length) {
       const d = this.disposables.pop();
@@ -382,7 +382,11 @@ export class StatisticsPanel {
         }
       }
     });
-    document.addEventListener('scroll', inkSaveUi, true);
+    let inkSaveTimer;
+    document.addEventListener('scroll', () => {
+      clearTimeout(inkSaveTimer);
+      inkSaveTimer = setTimeout(inkSaveUi, 200);
+    }, true);
     document.addEventListener('click', inkSaveUi);
     vscode.postMessage({type:'inkReady'});
 
