@@ -255,3 +255,24 @@ for (const viewType of ["inkVisualizer", "inkStatistics"]) {
     assert.deepEqual(offline.messages.map((m: any) => m.data?.version), ["old"]);
   });
 }
+
+test("a restored story that failed before its first line can be started again", async () => {
+  const panel = preview("{RANDOM(8,2)}\n-> END\n=== good ===\nOK\n-> END\n");
+  assert.equal(last(panel).type, "error");
+  const saved = savedState(panel);
+  panel.close();
+
+  const restored = await restore("inkPreview", saved);
+  assert.deepEqual(shown(restored), shown(panel));
+  const count = restored.messages.length;
+  restored.receive!({ type: "restart" });
+  // It runs again instead of only repeating the message
+  assert.deepEqual(
+    restored.messages.slice(count).map((m: any) => m.type),
+    ["clear", "error"]
+  );
+
+  const again = await restore("inkPreview", saved);
+  again.receive!({ type: "jumpToKnot", knot: "good" });
+  assert.deepEqual(shown(again), { lines: ["OK"], error: undefined });
+});

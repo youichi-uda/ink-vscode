@@ -14,10 +14,10 @@ export function attachPanelPersistence(owner: any) {
                 owner.inkCompiled = owner.story.ToJson();
                 owner.inkCompiledStory = owner.story;
             }
-            owner.inkSaved = { version: 1, documentUri: owner.documentUri, compiled: owner.inkCompiled, state: owner.story.state.ToJson(), view: owner.previewView, history: owner.rewindHistory.slice(-SAVED_REWIND_STEPS), error: owner.inkError };
+            owner.inkSaved = { version: 1, documentUri: owner.documentUri, mainFile: owner.mainFile, compiled: owner.inkCompiled, state: owner.story.state.ToJson(), view: owner.previewView, history: owner.rewindHistory.slice(-SAVED_REWIND_STEPS), error: owner.inkError };
         }
         else {
-            owner.inkSaved = owner.inkError ? { version: 1, documentUri: owner.documentUri, error: owner.inkError } : null;
+            owner.inkSaved = owner.inkError ? { version: 1, documentUri: owner.documentUri, mainFile: owner.mainFile, error: owner.inkError } : null;
         }
         return owner.inkSaved;
     };
@@ -63,6 +63,7 @@ export function restorePanelState(owner: any, state: any) {
         if (saved.version !== 1)
             throw new Error('Unsupported saved panel version');
         owner.documentUri = saved.documentUri;
+        owner.mainFile = saved.mainFile;
         owner.inkError = saved.error || null;
         if (owner.constructor.viewType === 'inkPreview' && (saved.compiled || !saved.error)) {
             const Story = (new (require("inkjs/compiler/Compiler").Compiler)('-> END').Compile()).constructor;

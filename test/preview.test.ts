@@ -1,7 +1,8 @@
 import test, { beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "fs";
 import { createProject } from "./support/project";
-import { openDocument, resetState, state, Uri } from "./support/vscodeStub";
+import { openDocument, resetState, state, Uri, window } from "./support/vscodeStub";
 import { PreviewPanel } from "../src/previewPanel";
 
 const files = {
@@ -105,3 +106,37 @@ test("a document without INCLUDE needs no file", async () => {
 function settle() {
   return new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
 }
+
+test("changing ink.mainFile to a broken story drops the previous one", async () => {
+  fs.writeFileSync(project.file("broken.ink"), "INCLUDE other.ink\n-> missing\n");
+  state.settings.mainFile = "main.ink";
+  const document = openDocument(project.file("other.ink"), files["other.ink"]);
+  const panel = preview(document);
+  assert.deepEqual(lastStory(panel), ["Text A", "Text B"]);
+
+  state.settings.mainFile = "broken.ink";
+  PreviewPanel.onDocumentSaved(document as any, {} as any);
+  assert.match(lastError(panel), /missing/);
+  panel.receive({ type: "restart" });
+  assert.match(lastError(panel), /missing/);
+  const { inkSnapshot } = panel.messages.at(-1);
+  assert.equal(inkSnapshot.compiled, undefined);
+});
+
+test("an error in the same main file keeps the story, also after a restart", async () => {
+  state.settings.mainFile = "main.ink";
+  const main = openDocument(project.file("main.ink"), files["main.ink"]);
+  const saved = preview(main).messages.at(-1).inkSnapshot;
+  PreviewPanel.registerSerializer({ subscriptions: [] } as any, {} as any);
+  const panel = window.createWebviewPanel("inkPreview");
+  await state.serializers.inkPreview.deserializeWebviewPanel(panel, {
+    inkSnapshot: JSON.parse(JSON.stringify(saved)),
+  });
+  panel.receive!({ type: "inkReady" });
+
+  main.text = "-> missing\n";
+  PreviewPanel.onDocumentSaved(main as any, {} as any);
+  assert.match(lastError(panel), /missing/);
+  panel.receive!({ type: "restart" });
+  assert.deepEqual(lastStory(panel), ["Text A", "Text B"]);
+});

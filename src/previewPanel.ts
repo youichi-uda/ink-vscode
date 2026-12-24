@@ -20,6 +20,8 @@ export class PreviewPanel {
   private readonly extensionUri: vscode.Uri;
   private disposables: vscode.Disposable[] = [];
   private documentUri: string = "";
+  /** ink.mainFile as it was for the story on the page. */
+  private mainFile: string | undefined;
   private story: any = null;
   private rewindHistory: { state: string; view: any; outputLength: number }[] = [];
   private previewOutput: { text: string; tags: string[]; kind?: string }[] = [];
@@ -126,15 +128,28 @@ export class PreviewPanel {
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
   }
 
+  private findMainFile(uri: vscode.Uri): string | undefined {
+    if (uri.scheme !== "file") return undefined;
+    const setting = vscode.workspace.getConfiguration("ink", uri).get<string>("mainFile");
+    const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
+    return resolveMainFile(setting, uri.fsPath, workspaceFolders.map((f) => f.uri.fsPath));
+  }
+
+  /** The story on the page always belongs to this document and main file, even if loading fails. */
+  private setSource(uri: vscode.Uri) {
+    const documentUri = uri.toString();
+    const mainFile = this.findMainFile(uri);
+    if (documentUri === this.documentUri && mainFile === this.mainFile) return;
+    this.documentUri = documentUri;
+    this.mainFile = mainFile;
+    this.story = null;
+    this.clearHistory();
+  }
+
   /** Compiles ink.mainFile when it is set, otherwise the document itself. */
   private compile(uri: vscode.Uri, text?: string) {
     const filePath = uri.scheme === "file" ? uri.fsPath : undefined;
-    const setting = vscode.workspace.getConfiguration("ink", uri).get<string>("mainFile");
-    const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
-    const mainFile =
-      filePath &&
-      resolveMainFile(setting, filePath, workspaceFolders.map((f) => f.uri.fsPath));
-
+    const mainFile = this.findMainFile(uri);
     const openText = openDocumentTexts();
     const source: StorySource = mainFile
       ? readMainFile(mainFile, openText)
@@ -146,9 +161,11 @@ export class PreviewPanel {
   private reloadStory(saved: vscode.TextDocument) {
     if (this.documentUri && this.documentUri !== saved.uri.toString()) {
       try {
-        const compiled = this.compile(vscode.Uri.parse(this.documentUri));
+        const uri = vscode.Uri.parse(this.documentUri);
+        const compiled = this.compile(uri);
         const savedKey = fileKey(saved.uri.fsPath);
         if (compiled.result.files.some((f) => fileKey(f) === savedKey)) {
+          this.setSource(uri);
           this.showStory(compiled);
           return;
         }
@@ -160,13 +177,7 @@ export class PreviewPanel {
   }
 
   private loadStory(document: vscode.TextDocument) {
-    const uri = document.uri.toString();
-    if (uri !== this.documentUri) {
-      // The story on the page always belongs to documentUri, even if loading fails
-      this.documentUri = uri;
-      this.story = null;
-      this.clearHistory();
-    }
+    this.setSource(document.uri);
     try {
       this.showStory(this.compile(document.uri, document.getText()));
     } catch (e: any) {
