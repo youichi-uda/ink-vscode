@@ -339,6 +339,18 @@ test("an empty chapter does not stop the main story from compiling", () =>
     }
   ));
 
+test("a document that was never saved can be compiled", () =>
+  withServer({}, { mainFile: "main.ink" }, async (server) => {
+    const uri = "untitled:Untitled-1";
+    await server.notify("textDocument/didOpen", {
+      textDocument: { uri, languageId: "ink", version: 1, text: "Draft\n-> END\n" },
+    });
+    const result = await server.request("ink/getCompiled", { uri });
+    assert.equal(result.error, undefined);
+    assert.match(result.json, /Draft/);
+    assert.equal(result.sourcePath, undefined);
+  }));
+
 /** Long enough for a scheduled check to run. */
 function quiet() {
   return new Promise((resolve) => setTimeout(resolve, 700));
