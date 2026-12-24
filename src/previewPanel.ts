@@ -13,6 +13,8 @@ export class PreviewPanel {
   private rewindHistory: { state: string; view: any; outputLength: number }[] = [];
   private previewOutput: { text: string; tags: string[]; kind?: string }[] = [];
   private previewView: any = null;
+  /** The error on the page, if any. Set by attachPanelPersistence. */
+  private inkError: string | null = null;
 
   private clearHistory() {
     this.rewindHistory = [];
@@ -114,7 +116,13 @@ export class PreviewPanel {
   }
 
   private async loadStory(document: vscode.TextDocument) {
-    this.documentUri = document.uri.toString();
+    const uri = document.uri.toString();
+    if (uri !== this.documentUri) {
+      // The story on the page always belongs to documentUri, even if loading fails
+      this.documentUri = uri;
+      this.story = null;
+      this.clearHistory();
+    }
     const text = document.getText();
 
     try {
@@ -137,7 +145,12 @@ export class PreviewPanel {
   }
 
   private restartStory() {
-    if (!this.story) return;
+    if (!this.story) {
+      if (this.inkError) {
+        this.panel.webview.postMessage({ type: "error", message: this.inkError });
+      }
+      return;
+    }
 
     try {
       this.story.ResetState();
