@@ -157,3 +157,27 @@ test("knots reached through INCLUDE are not called unreachable", () =>
       ["intro", false],
     ]);
   }));
+
+test("closed files stay in the graph until they are deleted", () =>
+  withServer(files, {}, async (server, project) => {
+    const end = project.file("parts/end.ink");
+    const knots = async () =>
+      (await server.request("ink/getGraph")).nodes.map((n: any) => n.id).sort();
+    await server.open(project.file(intro), files[intro]);
+    await server.open(end, files["parts/end.ink"]);
+    // VS Code does this by itself for documents that no editor shows
+    await server.close(end);
+    assert.deepEqual(await knots(), ["finale", "intro"]);
+
+    fs.writeFileSync(end, "=== renamed ===\n-> END\n");
+    const change = (type: number) =>
+      server.notify("workspace/didChangeWatchedFiles", {
+        changes: [{ uri: server.uri(end), type }],
+      });
+    await change(2);
+    assert.deepEqual(await knots(), ["intro", "renamed"]);
+
+    fs.rmSync(end);
+    await change(3);
+    assert.deepEqual(await knots(), ["intro"]);
+  }));

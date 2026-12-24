@@ -39,6 +39,7 @@ import {
   describeErrors,
   describePlace,
   fileKey,
+  readInk,
   readMainFile,
   resolveMainFile,
 } from "./storyCompiler";
@@ -95,7 +96,7 @@ documents.onDidChangeContent((change) => {
 });
 
 documents.onDidClose((event) => {
-  inkService.removeDocument(event.document.uri);
+  readClosedDocument(event.document.uri);
   if (!storyUris.has(event.document.uri)) {
     connection.sendDiagnostics({ uri: event.document.uri, diagnostics: [] });
   } else if (!validationTimer) {
@@ -103,6 +104,25 @@ documents.onDidClose((event) => {
     scheduleValidation(event.document.uri);
   }
 });
+
+connection.onDidChangeWatchedFiles(({ changes }) => {
+  for (const { uri } of changes) {
+    if (!documents.get(uri) && !uri.includes("/node_modules/")) readClosedDocument(uri);
+  }
+});
+
+/**
+ * Keeps files that are not open in the symbols, graph and statistics. VS Code
+ * closes documents without an editor after a few minutes, which used to drop
+ * INCLUDEd files from them.
+ */
+function readClosedDocument(uri: string): void {
+  try {
+    inkService.updateDocument(uri, readInk(toFilePath(uri)!, () => undefined));
+  } catch {
+    inkService.removeDocument(uri);
+  }
+}
 
 connection.onDidChangeConfiguration(() => {
   if (lastValidatedUri) scheduleValidation(lastValidatedUri);
