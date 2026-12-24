@@ -212,6 +212,7 @@ export class PreviewPanel {
       this.panel.webview.postMessage({
         type: "error",
         message: e?.message || String(e),
+        canRewind: this.rewindHistory.length > 0,
       });
     }
   }
@@ -482,6 +483,7 @@ export class PreviewPanel {
           break;
         case 'error':
           renderError(msg.message);
+          if (msg.canRewind) document.getElementById('rewind-button').disabled = false;
           break;
         case 'clear':
           document.getElementById('rewind-button').disabled = true;
