@@ -25,8 +25,11 @@ export function attachPanelPersistence(owner: any) {
             owner.inkError = message.message;
         else if (message.type === 'story' || message.type === 'clear')
             owner.inkError = null;
-        if (message.type === 'graph' || message.type === 'statistics')
-            owner.inkSaved = { version: 1, message, readingSpeed: owner.readingSpeed };
+        if (message.type === 'graph' || message.type === 'statistics') {
+            owner.inkSaved = { version: 1, message };
+            // Drawing the page again resets zoom and scroll position
+            message = { ...message, inkRestoreUi: true };
+        }
         return send({ ...message, inkSnapshot: owner.inkCapture() });
     };
     owner.handleMessage = function (message: any) {
@@ -37,6 +40,9 @@ export function attachPanelPersistence(owner: any) {
                 send({ ...data, inkSnapshot: saved, inkRestoreUi: true });
                 if (saved.error)
                     send({ type: 'error', message: saved.error, canRewind: owner.rewindHistory.length > 0 });
+                // The project may have changed since the content was saved
+                if (saved.message)
+                    owner.refresh(true);
                 return;
             }
             if (owner.inkRestoreError)

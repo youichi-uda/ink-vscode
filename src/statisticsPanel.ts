@@ -44,9 +44,10 @@ export class StatisticsPanel {
   public static registerSerializer(context: vscode.ExtensionContext, client: LanguageClient) {
     const extensionUri = context.extensionUri;
     context.subscriptions.push(vscode.window.registerWebviewPanelSerializer(StatisticsPanel.viewType, {
-      async deserializeWebviewPanel(panel, state: any) {
+      async deserializeWebviewPanel(panel, state) {
         panel.webview.options = { ...panel.webview.options, enableScripts: true };
-        const restored = new StatisticsPanel(panel, extensionUri, client, state?.inkSnapshot?.readingSpeed || 200);
+        const readingSpeed = vscode.workspace.getConfiguration("ink").get<number>("readingSpeed", 200);
+        const restored = new StatisticsPanel(panel, extensionUri, client, readingSpeed);
         StatisticsPanel.currentPanel = restored;
         restorePanelState(restored, state);
       }
@@ -83,13 +84,14 @@ export class StatisticsPanel {
 
   }
 
-  private async refresh() {
+  private async refresh(keepOnError = false) {
     try {
       const stats: any = await this.client.sendRequest("ink/getStatistics", {
         readingSpeed: this.readingSpeed,
       });
       this.panel.webview.postMessage({ type: "statistics", data: stats });
     } catch (e: any) {
+      if (keepOnError) return;
       this.panel.webview.postMessage({
         type: "error",
         message: e?.message || String(e),

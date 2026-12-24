@@ -40,10 +40,6 @@ export async function activate(context: vscode.ExtensionContext) {
   );
   await client.start();
 
-  PreviewPanel.registerSerializer(context, client);
-  VisualizerPanel.registerSerializer(context, client);
-  StatisticsPanel.registerSerializer(context, client);
-
   // --- Commands ---
   context.subscriptions.push(
     vscode.commands.registerCommand("ink.previewStory", () => {
@@ -130,9 +126,14 @@ export async function activate(context: vscode.ExtensionContext) {
   // --- Sidebar ---
   registerSidebar(context, client);
 
-  // Load all .ink files in workspace for multi-file support. VS Code restores
-  // panels once activation is done, so a restored graph sees every file.
+  // Load all .ink files in workspace for multi-file support
   await loadWorkspaceInkFiles();
+
+  // VS Code restores panels as soon as these are registered. The restored graph
+  // and statistics ask the server again, so it has to know every file by then.
+  PreviewPanel.registerSerializer(context, client);
+  VisualizerPanel.registerSerializer(context, client);
+  StatisticsPanel.registerSerializer(context, client);
 }
 
 export function deactivate(): Thenable<void> | undefined {
