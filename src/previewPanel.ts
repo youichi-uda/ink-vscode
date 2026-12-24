@@ -289,7 +289,7 @@ export class PreviewPanel {
   }
 
   private dispose() {
-    PreviewPanel.currentPanel = undefined;
+    if (PreviewPanel.currentPanel === this) PreviewPanel.currentPanel = undefined;
     this.panel.dispose();
     while (this.disposables.length) {
       const d = this.disposables.pop();

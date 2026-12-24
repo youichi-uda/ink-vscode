@@ -139,7 +139,7 @@ export class VisualizerPanel {
   }
 
   private dispose() {
-    VisualizerPanel.currentPanel = undefined;
+    if (VisualizerPanel.currentPanel === this) VisualizerPanel.currentPanel = undefined;
     this.panel.dispose();
     while (this.disposables.length) {
       const d = this.disposables.pop();

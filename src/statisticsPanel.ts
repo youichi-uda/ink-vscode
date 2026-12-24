@@ -106,7 +106,7 @@ export class StatisticsPanel {
   }
 
   private dispose() {
-    StatisticsPanel.currentPanel = undefined;
+    if (StatisticsPanel.currentPanel === this) StatisticsPanel.currentPanel = undefined;
     this.panel.dispose();
     while (this.disposables.length) {
       const d = this.disposables.pop();
