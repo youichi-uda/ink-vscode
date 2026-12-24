@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0 — 2026-12-24
+
+### Added
+
+- Rewind button and highlighting of the chosen answer in the story preview (thanks @gr0grig)
+- Preview, visualizer and statistics panels are restored after restarting VS Code (thanks @gr0grig)
+
+### Fixed
+
+- INCLUDE now works in preview, compile and diagnostics, including nested files ([#1](https://github.com/youichi-uda/ink-vscode/issues/1))
+- `ink.mainFile` is now used; it can be absolute or relative to the workspace folder
+- `ink.outputDirectory` is now resolved in the workspace folder of the story
+- Errors show the real message in the file and line they belong to, and are updated when an included file or `ink.mainFile` changes
+- An empty included file no longer blocks Compile to JSON
+- Branch visualizer did not load at all (thanks @gr0grig)
+- Included files disappeared from the graph after a few minutes
+- Knots reached through INCLUDE were marked unreachable
+- The Variables table in the preview was always empty (thanks @gr0grig)
+
 ## 0.1.0 — 2026-03-15
 
 Initial release.
